@@ -6,3 +6,4 @@ Thumbs.db
 
 # Manual PDF build artifact
 docs/manual/_build.html
+.vercel
