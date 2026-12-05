@@ -177,9 +177,12 @@ function saveSnapshot(snapshot) {
     updatedAt: new Date().toISOString(),
     seedFlags: snapshot && snapshot.seedFlags ? snapshot.seedFlags : undefined,
     ots: Array.isArray(snapshot.ots) ? snapshot.ots : [],
+    // base de ações importada (tabela do lado direito); ausente = base padrão do app
+    bank: Array.isArray(snapshot.bank) && snapshot.bank.length ? snapshot.bank : undefined,
     actions: Array.isArray(snapshot.actions) ? snapshot.actions : []
   };
   if (!data.seedFlags) delete data.seedFlags;
+  if (!data.bank) delete data.bank;
 
   const primary = primaryDataPath();
   const prev = previousDataPath();

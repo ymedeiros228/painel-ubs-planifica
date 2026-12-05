@@ -1,0 +1,93 @@
+/**
+ * Testes do importador (planner × base) — roda em Node.
+ *   node scripts/import-test.mjs [caminho/do/planner.csv]
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const I = require(path.join(here, '..', 'src', 'importador.js'));
+
+const html = fs.readFileSync(path.join(here, '..', 'src', 'index.html'), 'utf8');
+const bank = JSON.parse(html.match(/(?:const|let) OT_BANK = (\[.*?\]);\s*\n/s)[1]);
+
+let failed = 0;
+function assert(name, cond, extra) {
+  if (cond) console.log('  OK ', name);
+  else { console.error(' FAIL', name, extra ?? ''); failed++; }
+}
+
+console.log('— status (regra do planner) —');
+const hoje = '2026-12-05';
+assert('Concluído', I.statusFromPlanner('Concluído', '2026-01-01', hoje) === 'concluida');
+assert('Concluído com prazo vencido continua concluída', I.statusFromPlanner('Concluído', '2025-01-01', hoje) === 'concluida');
+assert('Em andamento vencido = atrasada', I.statusFromPlanner('Em andamento', '2026-09-10', hoje) === 'atrasada');
+assert('Em andamento no prazo = não concluída', I.statusFromPlanner('Em andamento', '2026-12-10', hoje) === 'nao_concluida');
+assert('Não iniciado no prazo = não concluída', I.statusFromPlanner('Não iniciado', '2026-12-31', hoje) === 'nao_concluida');
+assert('Não iniciado vencido = atrasada', I.statusFromPlanner('Não iniciado', '2026-04-30', hoje) === 'atrasada');
+assert('prazo hoje ainda não é atraso', I.statusFromPlanner('Em andamento', hoje, hoje) === 'nao_concluida');
+assert('sem prazo = não concluída', I.statusFromPlanner('Em andamento', null, hoje) === 'nao_concluida');
+
+console.log('— OT por número —');
+for (const [t, n] of [['OT 1 EVENTOS AGUDOS', 1], ['OT4 CUIDADOS PALIATIVOS', 4], ['OT-9 CONDIÇÕES CRONICAS II', 9],
+  ['OT- XI CONDIÇÕES CORNIVAS IV', 11], ['OT- 6 CUIDADOS PALIATIVOS II', 6], ['OT I — Macroprocesso dos Eventos Agudos', 1],
+  ['OT XI Condições Crônicas 4', 11], ['OT X', 10], ['OT-8 CONDIÇÕES CRÔNICAS', 8]]) {
+  assert(`${t} → ${n}`, I.otNumber(t) === n, I.otNumber(t));
+}
+assert('texto sem OT → null', I.otNumber('Vigilância') === null);
+
+console.log('— datas —');
+assert('dd/mm/aaaa', I.parseDateIso('10/09/2026') === '2026-09-10');
+assert('com hora', I.parseDateIso('18/08/2026 16:55:17') === '2026-08-18');
+assert('serial Excel', I.parseDateIso('46275') === '2026-09-10');
+assert('inválida', I.parseDateIso('31/02/2026') === null);
+
+console.log('— CSV com campo de várias linhas —');
+const rows = I.parseCsv('a;b;c\r\n"x\ny";2;"z ""q"""\r\n\r\n3;4;5\r\n');
+assert('3 linhas', rows.length === 3, rows.length);
+assert('quebra dentro do campo', rows[1][0] === 'x\ny');
+assert('aspas duplas', rows[1][2] === 'z "q"');
+
+console.log('— UBS —');
+const conhecidas = ['UBS ALTA LEITE', 'UBS LÁZARO BANDEIRA', 'Unidade Básica de Saúde Cohab'];
+assert('mesma UBS com acento diferente', I.canonUbs('UBS LAZARO BANDEIRA', conhecidas) === 'UBS LÁZARO BANDEIRA');
+assert('UBS por extenso', I.canonUbs('UNIDADE BASICA DE SAUDE COHAB', conhecidas) === 'Unidade Básica de Saúde Cohab');
+assert('UBS nova mantém o nome', I.canonUbs('UBS Nova', conhecidas) === 'UBS Nova');
+
+const csvPath = process.argv[2] || 'C:/Users/Yuri/Downloads/planner_ciclo.csv';
+if (fs.existsSync(csvPath)) {
+  console.log('— planner real: ' + csvPath + ' —');
+  const text = I.decodeBytes(fs.readFileSync(csvPath));
+  assert('acentos decodificados', text.includes('LÁZARO') && !text.includes('\uFFFD'));
+  const table = I.toTable(I.parseCsv(text));
+  assert('cabeçalho achado', table.cols && table.cols.acao >= 0 && table.cols.ot >= 0 && table.cols.ubs >= 0 && table.cols.progresso >= 0 && table.cols.prazo >= 0, JSON.stringify(table.cols));
+  assert('113 linhas', table.rows.length === 113, table.rows.length);
+  const ots = bank.map((e) => e.fullLabel);
+  const plan = I.planPlanner(table, { bank, ots, knownUbs: conhecidas, today: hoje });
+  const u = plan.perUbs[0];
+  console.log('   ', JSON.stringify(u));
+  console.log('    duplicadas ignoradas:', plan.duplicates, '| fora da base:', plan.unmatched.length, '| eixos novos:', plan.newOts.join(', ') || '-');
+  assert('uma UBS só, nome canônico', plan.perUbs.length === 1 && u.ubs === 'UBS LÁZARO BANDEIRA');
+  assert('todas as linhas viraram item (ou duplicata)', plan.items.length + plan.duplicates === 113, plan.items.length + '+' + plan.duplicates);
+  assert('Concluídas batem com o CSV (61, menos duplicatas ignoradas)', u.concluida <= 61 && u.concluida + plan.duplicates >= 61, u.concluida);
+  assert('concluídas+atrasadas+não concl. = total', u.concluida + u.atrasada + u.nao_concluida === u.total);
+  assert('nenhum "em andamento" vencido ficou como não concluída', plan.items.every((i) => !(i.status === 'nao_concluida' && i.prazo && i.prazo < hoje)));
+  const casadas = plan.items.filter((i) => i.matched).length;
+  console.log('    casadas com a base:', casadas, 'de', plan.items.length);
+  for (const x of plan.unmatched.slice(0, 40)) console.log('     fora da base:', x.ot.slice(0, 8), '|', x.acao.slice(0, 90));
+  assert('maioria casa com a base', casadas / plan.items.length > 0.7, casadas);
+
+  console.log('— base a partir do mesmo formato —');
+  const pb = I.planBase(table, { bank });
+  assert('sem erro', !pb.error, pb.error);
+  assert('12 eixos', pb.entries.length === 12, pb.entries.length);
+  console.log('   ', pb.diff.map((d) => `${d.fullLabel.slice(0, 7)}:${d.before}→${d.after}(+${d.added}/-${d.removed})`).join('  '));
+} else {
+  console.log('(planner_ciclo.csv não encontrado — teste real pulado)');
+}
+
+if (failed) { console.error('\n' + failed + ' teste(s) falharam'); process.exit(1); }
+console.log('\nTodos os testes passaram.');

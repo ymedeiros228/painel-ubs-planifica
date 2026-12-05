@@ -93,6 +93,19 @@
   .modal-input-wrap input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,0.18);}
   .modal-error{display:none;margin:-8px 0 12px;font-size:12.5px;color:var(--alert);font-weight:650;}
   .modal-error.show{display:block;}
+  .modal-card.wide{width:min(780px,100%);max-height:88vh;display:flex;flex-direction:column;}
+  .import-body{overflow:auto;font-size:13.5px;color:var(--ink-soft);line-height:1.5;margin:0 0 14px;padding-right:4px;}
+  .import-body p{margin:0 0 8px;}
+  .import-table{width:100%;border-collapse:collapse;margin:8px 0 12px;font-size:12.5px;}
+  .import-table th,.import-table td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top;}
+  .import-table th:first-child,.import-table td:first-child{text-align:left;}
+  .import-table th{color:var(--stone);font-weight:700;font-size:11.5px;}
+  .import-table small{color:var(--stone);}
+  .import-note{font-size:12.5px;color:var(--stone);}
+  .import-note b{color:var(--ink-soft);}
+  .import-list{font-size:12px;margin:0 0 10px;padding-left:18px;color:var(--ink-soft);}
+  .import-err{color:var(--alert);font-weight:700;}
+  .import-select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);font-size:14px;}
 
   .grid2{display:grid;grid-template-columns:1.15fr .85fr;gap:20px;}
   @media (max-width:900px){.grid2{grid-template-columns:1fr;}}
@@ -406,6 +419,18 @@
   </div>
 
   <!-- Modal de texto (substitui window.prompt — NÃO existe no Electron) -->
+  <div id="importModal" class="modal-backdrop" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <h3 id="importTitle">Importar tabela</h3>
+      <div id="importBody" class="import-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="nav-btn" id="importCancelBtn">Cancelar</button>
+        <button type="button" class="nav-btn primary" id="importOkBtn">Importar</button>
+      </div>
+    </div>
+  </div>
+  <input type="file" id="importFile" accept=".csv,.tsv,.txt,.xlsx" hidden />
+
   <div id="promptModal" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
       <h3 id="promptTitle">Editar</h3>
@@ -451,6 +476,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5M8 19v-8M12 19v-5M16 19V8M20 19v-3"/></svg>
           Dashboard
         </button>
+        <button type="button" class="nav-btn" id="btnImportPlanner" title="Importar a tabela do Planner (realidade da UBS) e medir contra a base">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+          Importar tabela
+        </button>
       </div>
       <div class="chat-body" id="chatBody"></div>
       <div id="actionPanel" class="action-panel" style="display:none;"></div>
@@ -468,6 +497,10 @@
           <svg class="head-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="17" r="3"/></svg>
           Eixos (OT)
         </span>
+        <button type="button" class="nav-btn" id="btnImportBase" title="Importar a tabela de ações-modelo (base) de cada OT">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+          Importar tabela
+        </button>
       </div>
       <div class="ot-manager-body">
         <div class="ot-add-row">
@@ -589,10 +622,12 @@
 </div>
 </div>
 
+<script src="importador.js"></script>
 <script>
 const OT_PREFIX = 'ot:';
+const otNumber = Importador.otNumber;
 const ACTION_PREFIX = 'action:';
-const APP_VERSION = (window.painelApp && window.painelApp.version) || '3.1.2';
+const APP_VERSION = (window.painelApp && window.painelApp.version) || '3.2.0';
 const hasDesktopBackup = !!(window.painelApp && window.painelApp.backup);
 
 // Persistência local (app desktop / navegador) — localStorage + backup JSON no Electron
@@ -789,15 +824,8 @@ function buildSnapshot(){
     updatedAt: new Date().toISOString(),
     seedFlags: { altaLeiteV1: seedAlta },
     ots: ots.map(o => ({ key: o.key, name: o.name })),
-    actions: actions.map(a => ({
-      key: a.key,
-      ubs: a.ubs,
-      otKey: a.otKey,
-      otName: a.otName,
-      action: a.action,
-      status: a.status,
-      date: a.date
-    }))
+    bank: OT_BANK,
+    actions: actions.map(a => ({ key: a.key, ...actionPayload(a) }))
   };
 }
 
@@ -816,11 +844,10 @@ async function mirrorLocalStorageFromMemory(){
   }
   for(const a of actions){
     try{
-      localStorage.setItem(a.key, JSON.stringify({
-        ubs:a.ubs, otKey:a.otKey, otName:a.otName, action:a.action, status:a.status, date:a.date
-      }));
+      localStorage.setItem(a.key, JSON.stringify(actionPayload(a)));
     }catch(e){}
   }
+  try{ localStorage.setItem('meta:bank', JSON.stringify(OT_BANK)); }catch(e){}
 }
 
 async function flushBackupNow(){
@@ -903,7 +930,14 @@ async function safeList(prefix, shared=false){
 }
 
 let ots = [];       // {key, name}
-let actions = [];   // {key, ubs, otKey, otName, action, status, date}
+let actions = [];   // {key, ubs, otKey, otName, action, status, date, [source, progresso, prazo]}
+
+/** O que vai para o disco. Ações vindas do planner guardam progresso e prazo para o status acompanhar o calendário. */
+function actionPayload(a){
+  const p = { ubs:a.ubs, otKey:a.otKey, otName:a.otName, action:a.action, status:a.status, date:a.date };
+  if(a.source){ p.source = a.source; p.progresso = a.progresso || ''; p.prazo = a.prazo || null; }
+  return p;
+}
 let showOnlyPending = false;
 let dataSourceLabel = '';
 let historyQuery = '';
@@ -917,10 +951,15 @@ const knownUbs = [
 ];
 
 // ---------- OT reference bank (extracted from the tutor action-plan base document) ----------
-const OT_BANK = [{"label": "OT I", "name": "Macroprocesso dos Eventos Agudos", "actions": ["Definir tutor e suplente UBS", "Definir horário protegido da equipe", "Assegurar o horário protegido para educação permanente dos profisisonais", "Definir o guardião do plano de ação UBS", "Elaborar Plano de Ação customizando com a equipe e monitorar durante as reuniões. (Toda UBS deve ter seu plano de ação).", "Implantar e/ou Atualizar o Mapa Dinâmico do território em todas as UBS", "Relação de profisisonais que compõe a ESF, ESF-SB, NASF e Equipes de Apoio, com dados sobre categoria profissional, formação específica em saúde da família, tempo de atuação na APS e na UBS, tipo de contrato, carag horária semanal e horário de atendimento.", "Resgatar e/ou implantar os fluxos internos da unidade (para atendimento agendado, demanda espontânea e serviços específicos) desenhados, apropriados pela equipe e de conhecimento da população", "Avaliar os macroprocessos da APS e traçar estratégias para as ações que estão de forma parcial ou não implantados", "Capacitar os profissionais da recepção sobre a identificação dos usuários com um evento agudo;", "Qualificar e/ou implantar o Acolhimento com Classificação de Risco na UBS", "Implantar/implementar Fluxo com a RUE de forma pactuada, deixando esse fluxograma de fácil acesso com todas as equipes.", "Implantar Time de Resposta Rápida (TRR) formalizado", "Realizar curso sobre manejo da Dengue", "Implantar sala de hidratação oral/venosa", "Implantar e/ou Revisar a caixa de emergência e definir responsável para sua manutenção", "Capacitar os profissionais e implantar o POP de manejo de hipoglicemia", "Replicar a OT 1 para os profissionais da UBS", "Apresentar o fluxo da Rede de Urgência e Emergência para os profissionais da UBS (após a definição e pactuação da gestão)", "Inserir ações e atualizar plano de ação na plataforma e-planifica."], "fullLabel": "OT I — Macroprocesso dos Eventos Agudos"}, {"label": "OT II", "name": "Macroprocesso Qualidade e Segurança do Paciente", "actions": ["Implantar o roteiro da Visita Domiciliar dos ACS,após revisão do coordenador da APS e profissionais das equipes", "Capacitar os ACS com o POP e roteiro de visita domiciliar", "Realizar o estudo e implantar com os profissionais das equipes as 06 metas de Segurança do Paciente, conforme proposto no guia orientador", "Definir e implantar o time de segurança do paciente.", "Checar as questões disparadoras, que estão no Guia Orientador(Apendice 8 da pag. 62 a 66), sobre a Segurança do Paciente, implementando as ações necessárias", "Organizar a agenda para atenção à demanda espontânea e programada por meio do bloco de horas, possibilitando o acesso do usuário em todos os turnos de funcionamento da UBS", "Replicar a OT para os profissionais da UBS"], "fullLabel": "OT II — Macroprocesso Qualidade e Segurança do Paciente"}, {"label": "OT III", "name": "Macroprocessos Básicos da APS", "actions": ["Replicar a OT para os profissionais da UBS", "Atualizar o Território da UBS (área e microárea), caso seja necessário", "Cadastrar 100% das pessoas e domicílios no e-SUS", "Capacitar os ACS utilizando a escala de Coelho Savassi para estratificação de risco familiar", "Estratificar o risco familiar de 100% das famílias, cadastradas no e-SUS", "Implantar e/ou implementar o plano de cuidado para famílias estratificadas com R3", "Incluir 100% das gestantes no instrumento de Registro Coletivo", "Implantar 100% POP’s dos Microprocessos Básicos conforme orientação do guia III", "Capacitar 100% da equipe sobre os POPs elaborados/atualizados", "Implantar 100% dos Microprocessos Básicos", "Implantar/Implementar 100% do Macroprocesso Segurança do Paciente na APS - Meta - 1.", "Trabalhar as atividades: Atividade 1 - Sherlock Holmes em Ação e Atividade 2 – O Drone está filmando, que estão no caderno de atividades integrativas da oficina III", "Inserir as atividades propostas nas Oficinas Tutoriais no Plano de Ação do e-Planifica", "Realizar a autoavaliação (checklist) dos Macros e Microprocessos no e-Planifica"], "fullLabel": "OT III — Macroprocessos Básicos da APS"}, {"label": "OT IV", "name": "Cuidados Paliativos I", "actions": ["Replicar a oficina para os profissionais da UBS,", "Identificar as subpopulações elegíveis para cuidados paliativos", "Identificas as pessoas usuárias que necessitam de abordagem paliativa completa", "Resgatar as metas 1 e 2 de segurança do paciente e verificar como estão sendo realizadas", "Registrar as pessoas usuárias que necessitam de abordagem paliativa completa - por meio de registro e acompanhamento dos usuários elegíveis", "Realizar o curso de atualização em Cuidados Paliativos fundamentos para aprática na plataforma EAD.", "Preencher o instrumento de levantamento dos usuários elegíveis, no território, para abordagem paliativa", "Escolher um caso clínico SPICT-BR positivo, ou seja, uma pessoa elegível para abordagem paliativa completa de seu território, para ter o caso trabalhado nas oficinas tutoriais subsequentes"], "fullLabel": "OT IV — Cuidados Paliativos I"}, {"label": "OT V", "name": "Resgate dos Macroprocessos", "actions": ["Atividades não concluidas nas OT I,II, III e IV.", "Preencher o instrumento de autoavaliação dos macroprocessos da APS - Checklist na plataforma e-Planifica (para as UBS dos municípios que não realizaram em 2024", "- Inserir e/ou atualizar o plano de ação dos tutores de UBS na plataforma e-Planifica", "- Realizar o curso Educa DTN-VE: Módulo Emergencial de Enfrentamento da Dengue Módulo Emergencial de Enfrentamento da Dengue (EAD) – 100% dos profissionais;", "Organizar Sala de Hidratação oral/venosa (de acordo com cenário epidemiológico);", "- Implantar e/ou revisar a Caixa de Emergência, definindo responsável pela manutenção;", "- Atualizar o Plano de Ação na plataforma e-Planifica;"], "fullLabel": "OT V — Resgate dos Macroprocessos"}, {"label": "OT VI", "name": "Cuidados Paliativos II", "actions": ["Replicar a OT para os profissionais da UBS", "Completar a Abordagem Paliativa do caso SPICT-BR positivo de acordo com a ficha escolhida para seguimento nas Ots de CP na APS", "Realizar e/ou finalizar curso EaD Cuidados Paliativos: fundamentos para a prática, que apresenta as ferramentas.", "Preencher planilhas de registro dos casos elegíveis para Abordagem Paliativa Completa:", "Realizar a pergunta surpresa em 100% dos caos registrados na Planilha: Abordagem Paliativa completa", "Atualizar o Plano de Ação na Plataforma e-Planifica", "Realizar a autoavaliação (checklist) dos Macros e Microprocessos no e-Planifica até 30 de maio."], "fullLabel": "OT VI — Cuidados Paliativos II"}, {"label": "OT VII", "name": "Cuidados Paliativos III", "actions": ["Replicar a oficina VII para todos os profissionais da UBS", "Implantar a abordagem paliativa às pessoas elegíveis de forma sistemática, integrada à rotina das equipes de saúde, com foco na continuidade do cuidado e respeito às necessidades e desejos dos usuários e suas famílias;", "Sensibilizar ao menos 80% dos participantes sobre a viabilidade e os benefícios do falecimento no domicílio em situações elegíveis, promovendo conforto e respeito à história de vida do usuário.", "Preencher o instrumento de Abordagem Paliativa para os casos elegíveis para Cuidados Paliativos com SPICT BR +;", "Preencher planilha de registro dos casos elegíveis para Abordagem Paliativa Completa ( SPICT BR +) : Abordagem Paliativa Completa - Registro e Acompanhamento dos Usuários Elegíveis", "Realizar a pergunta surpresa em 100% dos casos registados na Planilha: Abordagem Paliativa Completa - Registro e Acompanhamento dos Usuários Elegíveis;", "Realizar e/ou Finalizar o curso EAD “Cuidados Paliativos: fundamentos para a prática, que apresenta as ferramentas”.", "Inserir as atividades propostas no Plano de Ação na plataforma e-Planifica, grupo OT VII - Cuidados Paliativos III, revisitar os outros grupos e atualizar datas, se necessário.", "Apresentar à equipe de saúde o fluxo para óbito no domicílio pactuado pela gestão", "Atualizar o plano de ação de todas as Oficinas Tutorias na plataforma e-planifica na aba de ciclo de planificação até o dia 15/07/25"], "fullLabel": "OT VII — Cuidados Paliativos III"}, {"label": "OT VIII", "name": "Macroprocesso de Atenção às Condições Crônicas", "actions": ["Replicar a Oficina Tutorial VIII para os profissionais da UBS.", "Identificar as pessoas usuárias com condições crônicas na linha de cuidado priorizada e realizar a estratificação de risco (seguindo as metas propostas – gestante: 100%, crianças: 30%, pessoa com hipertensão e diabetes – 20%) conforme critérios definidos na Nota Técnica de Referência (NTR).", "Realizar um ciclo completo de Atenção Contínua (AC) às pessoas usuárias com condições crônicas na linha de cuidado priorizada, com participação ativa da equipe multiprofissional da unidade para construção compartilhada de metas e acompanhamento.", "Atualizar e/ou instituir o registro coletivo para monitoramento e manejo das pessoas usuárias com condições crônicas conforme NTR (gestantes, crianças, pessoas com hipertensão e diabetes)."], "fullLabel": "OT VIII — Macroprocesso de Atenção às Condições Crônicas"}, {"label": "OT IX", "name": "", "actions": ["Implantar o instrumento para análise do balanço do atendimento semanal para organização da agenda", "Implantar o instrumento para mapeamento dos processos da recepção da unidade básica de saúde para organização do setor", "Organizar a agenda de atividades da equipe de saúde", "Elaborar uma agenda equilibrada entre a demanda espontânea e programada: sugestão (iniciar com 50% espontânea e 50% programada, avançando gradualmente 40% - 60% respectivamente, até alcançar 30% espontânea e 70% programada);", "Realizar a Promoção à assistência às pessoas com condições crônicas conforme a estratificação de risco e as orientações da NTR;", "Implantar a agenda por bloco de horas;", "Fortalecer o fluxo de compartilhamento do cuidado entre a APS e AAE", "Inserir 100% das gestantes e crianças menores de 2 anos com consultas programadas na agenda;", "Acompanhar e inserir na programação pessoas com HAS e DM estratificadas como alto risco conforme protocolos (ex.: pessoas com hipertensão arterial e diabetes mellitus ≥ 3 consultas/ano);", "Atualizar o plano de ação (inserir as ações da OT 9 e atualizar os prazos das ações não concluídas) da UBS na plataforma e-Planifica.", "Preencher o instrumento de autoavaliação dos macroprocessos da APS - Checklist na plataforma e-Planifica Prazo: 01 a 25/11/2025"], "fullLabel": "OT IX"}, {"label": "OT X", "name": "Gestão do autocuidado e autocuidado apoiado", "actions": ["Replicação da OT X para os profissionais da UBS: Mcroprocesso das Condições Crônicas III: Gestão do autocuidado e autocuidado Apoiado com enfoque na mudança de comportamento", "Elaborar o Plano de Autocuidado Apoiado para as pessoas usuárias de alto e muito alto risco na linha de cuidado prioritária, incluindo metas para mudança de comportamento, avaliação e monitoramento do referido plano.", "Elaborar o Plano de Autocuidado Apoiado para as pessoas usuárias que apresentam dificuldades de autocuidado em saúde bucal. , incluindo metas para mudança de comportamento, avaliação e monitoramento do referido plano.", "Implantar a Meta 2 de Segurança do Paciente na APS na operacionalização dos Planos de Autocuidado Apoiado.", "Revisar o Plano de Ação da equipe com enfoque na conclusão das ações \"não iniciadas\" e \"em andamento\", assim como dos processos de trabalho referentes às Oficinas Tutoriais anteriores."], "fullLabel": "OT X — Gestão do autocuidado e autocuidado apoiado"}, {"label": "OT XI", "name": "", "actions": ["Replicação da Oficina Tutorial 11 para os profissionais da UBS;", "Registro coletivo das pessoas idosas e das pessoas com HAS e/ou DM do território atualizado com programação do cuidado conforme nota técnica;", "Realização da avaliação das pessoas idosa através do índice de vulnerabilidade clínico-funcional (IVCF-20).", "Realização da estratificação de riscos na linha prioritária e das pessoas com HAS e/ou DM conforme nota técnica estabelecida", "Agenda programada organizada por estrato de risco", "Realização da identificação e classificação do estágio da DRC.", "Realização da estratificação de riscos em saúde bucal.", "Orientação das pessoas usuárias e das equipes da APS sobre os critérios de acesso aos medicamentos do componente especializado.", "Qualificação dos indicadores do Saúde Brasil 360 pelas equipes e gestão.", "Implementação das tecnologias de atenção (atenção contínua, atenção compartilhada em grupo e grupo operativo)."], "fullLabel": "OT XI"}, {"label": "OT XII", "name": "", "actions": ["Replicação da Oficina Tutoria 12", "Gestantes e crianças cadastradas com estratificação de risco realizada e registrada, assegurando o manejo clínico adequado a partir do risco identificado.", "Agenda programada organizada conforme estrato de risco, com garantia de acompanhamento subsequente.", "Acompanhamento de puericultura implantado para crianças menores de dois anos.", "Compartilhamento do cuidado de gestantes e crianças de alto risco com a AAE.", "Indicadores da linha materno-infantil do Programa Saúde Brasil 360 e discutidos pela equipe.", "Estratégias de intensificação vacinal implementadas para alcance das metas de cobertura.", "Realização do curso de Qualificação do Cuidado Integral à Gestante e Puérpera na APS e AAE.", "Plano de ação atualizado e monitorado durante as oficinas tutoriais e intertutorias."], "fullLabel": "OT XII"}];
+let OT_BANK = [{"label": "OT I", "name": "Macroprocesso dos Eventos Agudos", "actions": ["Definir tutor e suplente UBS", "Definir horário protegido da equipe", "Assegurar o horário protegido para educação permanente dos profisisonais", "Definir o guardião do plano de ação UBS", "Elaborar Plano de Ação customizando com a equipe e monitorar durante as reuniões. (Toda UBS deve ter seu plano de ação).", "Implantar e/ou Atualizar o Mapa Dinâmico do território em todas as UBS", "Relação de profisisonais que compõe a ESF, ESF-SB, NASF e Equipes de Apoio, com dados sobre categoria profissional, formação específica em saúde da família, tempo de atuação na APS e na UBS, tipo de contrato, carag horária semanal e horário de atendimento.", "Resgatar e/ou implantar os fluxos internos da unidade (para atendimento agendado, demanda espontânea e serviços específicos) desenhados, apropriados pela equipe e de conhecimento da população", "Avaliar os macroprocessos da APS e traçar estratégias para as ações que estão de forma parcial ou não implantados", "Capacitar os profissionais da recepção sobre a identificação dos usuários com um evento agudo;", "Qualificar e/ou implantar o Acolhimento com Classificação de Risco na UBS", "Implantar/implementar Fluxo com a RUE de forma pactuada, deixando esse fluxograma de fácil acesso com todas as equipes.", "Implantar Time de Resposta Rápida (TRR) formalizado", "Realizar curso sobre manejo da Dengue", "Implantar sala de hidratação oral/venosa", "Implantar e/ou Revisar a caixa de emergência e definir responsável para sua manutenção", "Capacitar os profissionais e implantar o POP de manejo de hipoglicemia", "Replicar a OT 1 para os profissionais da UBS", "Apresentar o fluxo da Rede de Urgência e Emergência para os profissionais da UBS (após a definição e pactuação da gestão)", "Inserir ações e atualizar plano de ação na plataforma e-planifica."], "fullLabel": "OT I — Macroprocesso dos Eventos Agudos"}, {"label": "OT II", "name": "Macroprocesso Qualidade e Segurança do Paciente", "actions": ["Implantar o roteiro da Visita Domiciliar dos ACS,após revisão do coordenador da APS e profissionais das equipes", "Capacitar os ACS com o POP e roteiro de visita domiciliar", "Realizar o estudo e implantar com os profissionais das equipes as 06 metas de Segurança do Paciente, conforme proposto no guia orientador", "Definir e implantar o time de segurança do paciente.", "Checar as questões disparadoras, que estão no Guia Orientador(Apendice 8 da pag. 62 a 66), sobre a Segurança do Paciente, implementando as ações necessárias", "Organizar a agenda para atenção à demanda espontânea e programada por meio do bloco de horas, possibilitando o acesso do usuário em todos os turnos de funcionamento da UBS", "Replicar a OT para os profissionais da UBS"], "fullLabel": "OT II — Macroprocesso Qualidade e Segurança do Paciente"}, {"label": "OT III", "name": "Macroprocessos Básicos da APS", "actions": ["Replicar a OT para os profissionais da UBS", "Atualizar o Território da UBS (área e microárea), caso seja necessário", "Cadastrar 100% das pessoas e domicílios no e-SUS", "Capacitar os ACS utilizando a escala de Coelho Savassi para estratificação de risco familiar", "Estratificar o risco familiar de 100% das famílias, cadastradas no e-SUS", "Implantar e/ou implementar o plano de cuidado para famílias estratificadas com R3", "Incluir 100% das gestantes no instrumento de Registro Coletivo", "Implantar 100% POP’s dos Microprocessos Básicos conforme orientação do guia III", "Capacitar 100% da equipe sobre os POPs elaborados/atualizados", "Implantar 100% dos Microprocessos Básicos", "Implantar/Implementar 100% do Macroprocesso Segurança do Paciente na APS - Meta - 1.", "Trabalhar as atividades: Atividade 1 - Sherlock Holmes em Ação e Atividade 2 – O Drone está filmando, que estão no caderno de atividades integrativas da oficina III", "Inserir as atividades propostas nas Oficinas Tutoriais no Plano de Ação do e-Planifica", "Realizar a autoavaliação (checklist) dos Macros e Microprocessos no e-Planifica"], "fullLabel": "OT III — Macroprocessos Básicos da APS"}, {"label": "OT IV", "name": "Cuidados Paliativos I", "actions": ["Replicar a oficina para os profissionais da UBS,", "Identificar as subpopulações elegíveis para cuidados paliativos", "Identificas as pessoas usuárias que necessitam de abordagem paliativa completa", "Resgatar as metas 1 e 2 de segurança do paciente e verificar como estão sendo realizadas", "Registrar as pessoas usuárias que necessitam de abordagem paliativa completa - por meio de registro e acompanhamento dos usuários elegíveis", "Realizar o curso de atualização em Cuidados Paliativos fundamentos para aprática na plataforma EAD.", "Preencher o instrumento de levantamento dos usuários elegíveis, no território, para abordagem paliativa", "Escolher um caso clínico SPICT-BR positivo, ou seja, uma pessoa elegível para abordagem paliativa completa de seu território, para ter o caso trabalhado nas oficinas tutoriais subsequentes"], "fullLabel": "OT IV — Cuidados Paliativos I"}, {"label": "OT V", "name": "Resgate dos Macroprocessos", "actions": ["Atividades não concluidas nas OT I,II, III e IV.", "Preencher o instrumento de autoavaliação dos macroprocessos da APS - Checklist na plataforma e-Planifica (para as UBS dos municípios que não realizaram em 2024", "- Inserir e/ou atualizar o plano de ação dos tutores de UBS na plataforma e-Planifica", "- Realizar o curso Educa DTN-VE: Módulo Emergencial de Enfrentamento da Dengue Módulo Emergencial de Enfrentamento da Dengue (EAD) – 100% dos profissionais;", "Organizar Sala de Hidratação oral/venosa (de acordo com cenário epidemiológico);", "- Implantar e/ou revisar a Caixa de Emergência, definindo responsável pela manutenção;", "- Atualizar o Plano de Ação na plataforma e-Planifica;"], "fullLabel": "OT V — Resgate dos Macroprocessos"}, {"label": "OT VI", "name": "Cuidados Paliativos II", "actions": ["Replicar a OT para os profissionais da UBS", "Completar a Abordagem Paliativa do caso SPICT-BR positivo de acordo com a ficha escolhida para seguimento nas Ots de CP na APS", "Realizar e/ou finalizar curso EaD Cuidados Paliativos: fundamentos para a prática, que apresenta as ferramentas.", "Preencher planilhas de registro dos casos elegíveis para Abordagem Paliativa Completa:", "Realizar a pergunta surpresa em 100% dos caos registrados na Planilha: Abordagem Paliativa completa", "Atualizar o Plano de Ação na Plataforma e-Planifica", "Realizar a autoavaliação (checklist) dos Macros e Microprocessos no e-Planifica até 30 de maio."], "fullLabel": "OT VI — Cuidados Paliativos II"}, {"label": "OT VII", "name": "Cuidados Paliativos III", "actions": ["Replicar a oficina VII para todos os profissionais da UBS", "Implantar a abordagem paliativa às pessoas elegíveis de forma sistemática, integrada à rotina das equipes de saúde, com foco na continuidade do cuidado e respeito às necessidades e desejos dos usuários e suas famílias;", "Sensibilizar ao menos 80% dos participantes sobre a viabilidade e os benefícios do falecimento no domicílio em situações elegíveis, promovendo conforto e respeito à história de vida do usuário.", "Preencher o instrumento de Abordagem Paliativa para os casos elegíveis para Cuidados Paliativos com SPICT BR +;", "Preencher planilha de registro dos casos elegíveis para Abordagem Paliativa Completa ( SPICT BR +) : Abordagem Paliativa Completa - Registro e Acompanhamento dos Usuários Elegíveis", "Realizar a pergunta surpresa em 100% dos casos registados na Planilha: Abordagem Paliativa Completa - Registro e Acompanhamento dos Usuários Elegíveis;", "Realizar e/ou Finalizar o curso EAD “Cuidados Paliativos: fundamentos para a prática, que apresenta as ferramentas”.", "Inserir as atividades propostas no Plano de Ação na plataforma e-Planifica, grupo OT VII - Cuidados Paliativos III, revisitar os outros grupos e atualizar datas, se necessário.", "Apresentar à equipe de saúde o fluxo para óbito no domicílio pactuado pela gestão", "Atualizar o plano de ação de todas as Oficinas Tutorias na plataforma e-planifica na aba de ciclo de planificação até o dia 15/07/25"], "fullLabel": "OT VII — Cuidados Paliativos III"}, {"label": "OT VIII", "name": "Macroprocesso de Atenção às Condições Crônicas", "actions": ["Replicar a Oficina Tutorial VIII para os profissionais da UBS.", "Identificar as pessoas usuárias com condições crônicas na linha de cuidado priorizada e realizar a estratificação de risco (seguindo as metas propostas – gestante: 100%, crianças: 30%, pessoa com hipertensão e diabetes – 20%) conforme critérios definidos na Nota Técnica de Referência (NTR).", "Realizar um ciclo completo de Atenção Contínua (AC) às pessoas usuárias com condições crônicas na linha de cuidado priorizada, com participação ativa da equipe multiprofissional da unidade para construção compartilhada de metas e acompanhamento.", "Atualizar e/ou instituir o registro coletivo para monitoramento e manejo das pessoas usuárias com condições crônicas conforme NTR (gestantes, crianças, pessoas com hipertensão e diabetes)."], "fullLabel": "OT VIII — Macroprocesso de Atenção às Condições Crônicas"}, {"label": "OT IX", "name": "", "actions": ["Implantar o instrumento para análise do balanço do atendimento semanal para organização da agenda", "Implantar o instrumento para mapeamento dos processos da recepção da unidade básica de saúde para organização do setor", "Organizar a agenda de atividades da equipe de saúde", "Elaborar uma agenda equilibrada entre a demanda espontânea e programada: sugestão (iniciar com 50% espontânea e 50% programada, avançando gradualmente 40% - 60% respectivamente, até alcançar 30% espontânea e 70% programada);", "Realizar a Promoção à assistência às pessoas com condições crônicas conforme a estratificação de risco e as orientações da NTR;", "Implantar a agenda por bloco de horas;", "Fortalecer o fluxo de compartilhamento do cuidado entre a APS e AAE", "Inserir 100% das gestantes e crianças menores de 2 anos com consultas programadas na agenda;", "Acompanhar e inserir na programação pessoas com HAS e DM estratificadas como alto risco conforme protocolos (ex.: pessoas com hipertensão arterial e diabetes mellitus ≥ 3 consultas/ano);", "Atualizar o plano de ação (inserir as ações da OT 9 e atualizar os prazos das ações não concluídas) da UBS na plataforma e-Planifica.", "Preencher o instrumento de autoavaliação dos macroprocessos da APS - Checklist na plataforma e-Planifica Prazo: 01 a 25/11/2025"], "fullLabel": "OT IX"}, {"label": "OT X", "name": "Gestão do autocuidado e autocuidado apoiado", "actions": ["Replicação da OT X para os profissionais da UBS: Mcroprocesso das Condições Crônicas III: Gestão do autocuidado e autocuidado Apoiado com enfoque na mudança de comportamento", "Elaborar o Plano de Autocuidado Apoiado para as pessoas usuárias de alto e muito alto risco na linha de cuidado prioritária, incluindo metas para mudança de comportamento, avaliação e monitoramento do referido plano.", "Elaborar o Plano de Autocuidado Apoiado para as pessoas usuárias que apresentam dificuldades de autocuidado em saúde bucal. , incluindo metas para mudança de comportamento, avaliação e monitoramento do referido plano.", "Implantar a Meta 2 de Segurança do Paciente na APS na operacionalização dos Planos de Autocuidado Apoiado.", "Revisar o Plano de Ação da equipe com enfoque na conclusão das ações \"não iniciadas\" e \"em andamento\", assim como dos processos de trabalho referentes às Oficinas Tutoriais anteriores."], "fullLabel": "OT X — Gestão do autocuidado e autocuidado apoiado"}, {"label": "OT XI", "name": "", "actions": ["Replicação da Oficina Tutorial 11 para os profissionais da UBS;", "Registro coletivo das pessoas idosas e das pessoas com HAS e/ou DM do território atualizado com programação do cuidado conforme nota técnica;", "Realização da avaliação das pessoas idosa através do índice de vulnerabilidade clínico-funcional (IVCF-20).", "Realização da estratificação de riscos na linha prioritária e das pessoas com HAS e/ou DM conforme nota técnica estabelecida", "Agenda programada organizada por estrato de risco", "Realização da identificação e classificação do estágio da DRC.", "Realização da estratificação de riscos em saúde bucal.", "Orientação das pessoas usuárias e das equipes da APS sobre os critérios de acesso aos medicamentos do componente especializado.", "Qualificação dos indicadores do Saúde Brasil 360 pelas equipes e gestão.", "Implementação das tecnologias de atenção (atenção contínua, atenção compartilhada em grupo e grupo operativo)."], "fullLabel": "OT XI"}, {"label": "OT XII", "name": "", "actions": ["Replicação da Oficina Tutoria 12", "Gestantes e crianças cadastradas com estratificação de risco realizada e registrada, assegurando o manejo clínico adequado a partir do risco identificado.", "Agenda programada organizada conforme estrato de risco, com garantia de acompanhamento subsequente.", "Acompanhamento de puericultura implantado para crianças menores de dois anos.", "Compartilhamento do cuidado de gestantes e crianças de alto risco com a AAE.", "Indicadores da linha materno-infantil do Programa Saúde Brasil 360 e discutidos pela equipe.", "Estratégias de intensificação vacinal implementadas para alcance das metas de cobertura.", "Realização do curso de Qualificação do Cuidado Integral à Gestante e Puérpera na APS e AAE.", "Plano de ação atualizado e monitorado durante as oficinas tutoriais e intertutorias."], "fullLabel": "OT XII"}];
 
-function findOtBankEntry(fullLabel){
-  return OT_BANK.find(o => o.fullLabel === fullLabel) || null;
+function findOtBankEntry(name){
+  if(!name) return null;
+  const exact = OT_BANK.find(o => o.fullLabel === name);
+  if(exact) return exact;
+  // eixo renomeado ("OT XI Condições Crônicas 4") continua achando as ações-modelo pelo número
+  const n = otNumber(name);
+  return n ? (OT_BANK.find(o => otNumber(o.label) === n) || null) : null;
 }
 function actionsForOt(fullLabel){
   const entry = findOtBankEntry(fullLabel);
@@ -1080,9 +1119,7 @@ function renderOtList(){
         for(const a of actions.filter(x => x.otKey === key || x.otName === oldName)){
           a.otName = name;
           a.otKey = key;
-          await safeSet(a.key, JSON.stringify({
-            ubs:a.ubs, otKey:a.otKey, otName:a.otName, action:a.action, status:a.status, date:a.date
-          }), false);
+          await safeSet(a.key, JSON.stringify(actionPayload(a)), false);
         }
       } finally {
         setBackupSchedulePaused(false);
@@ -1791,7 +1828,7 @@ function renderBarChart(container, groups){
         <div class="bar-track"><div class="bar-fill ${barClass(p)}" style="width:${p}%"></div></div>
         <div class="bar-pct">${p}%</div>
       </div>
-      <div class="bar-sub">${g.done} concluídas de ${g.total}</div>
+      <div class="bar-sub">${g.done} concluídas de ${g.total}${g.missing ? ' · ' + g.missing + ' não inseridas' : ''}</div>
     `;
     container.appendChild(row);
   });
@@ -1846,6 +1883,7 @@ function scheduleRenderAll(){
 }
 
 function renderAll(forceDashboard){
+  refreshPlannerStatuses();
   // Dashboard pesado só quando a aba está aberta (evita travar o cadastro)
   const onDashboard = forceDashboard === true || currentPageName() === 'dashboard';
   if(onDashboard){
@@ -1862,6 +1900,30 @@ function renderAll(forceDashboard){
   updateSaveStatus();
 }
 
+/** Quantas ações-modelo ainda não foram inseridas, por UBS e por eixo (respeita os filtros do dashboard). */
+function naoInseridaCounts(){
+  const { ubs: filterUbs, otName: filterOt } = getDashboardFilters();
+  const list = filteredActions();
+  const registered = new Set(actions.map(a => a.ubs + '\0' + a.otName + '\0' + a.action));
+  const activeUbs = filterUbs ? [filterUbs] : [...new Set(list.map(a => a.ubs))];
+  const otScope = filterOt ? ots.filter(o => o.name === filterOt) : ots;
+  const byUbs = new Map(), byOt = new Map();
+  let total = 0;
+  activeUbs.forEach(ubs => {
+    otScope.forEach(otRec => {
+      const entry = findOtBankEntry(otRec.name);
+      if(!entry) return;
+      entry.actions.forEach(actionText => {
+        if(registered.has(ubs + '\0' + otRec.name + '\0' + actionText)) return;
+        total++;
+        byUbs.set(ubs, (byUbs.get(ubs) || 0) + 1);
+        byOt.set(otRec.name, (byOt.get(otRec.name) || 0) + 1);
+      });
+    });
+  });
+  return { total, byUbs, byOt, activeUbs, otScope };
+}
+
 function renderStats(){
   const list = filteredActions();
   const { ubs: filterUbs, otName: filterOt } = getDashboardFilters();
@@ -1871,26 +1933,9 @@ function renderStats(){
   const done = list.filter(a=>a.status==='concluida').length;
   const naoConcluida = list.filter(a=>a.status==='nao_concluida').length;
   const atrasada = list.filter(a=>a.status==='atrasada').length;
-
-  // Índice O(1) de ações registradas — evita .find em loop (fonte de lentidão)
-  const registeredCombo = new Set(
-    actions.map(a => a.ubs + '\0' + a.otName + '\0' + a.action)
-  );
-
-  const activeUbs = filterUbs ? [filterUbs] : (ubsSet.size ? [...ubsSet] : []);
-  const otScope = filterOt
-    ? ots.filter(o => o.name === filterOt)
-    : ots;
-  let naoInserida = 0;
-  activeUbs.forEach(ubs=>{
-    otScope.forEach(otRec=>{
-      const entry = findOtBankEntry(otRec.name);
-      if(!entry) return;
-      entry.actions.forEach(actionText=>{
-        if(!registeredCombo.has(ubs + '\0' + otRec.name + '\0' + actionText)) naoInserida++;
-      });
-    });
-  });
+  const ni = naoInseridaCounts();
+  const naoInserida = ni.total;
+  const otScope = ni.otScope;
 
   const el = (id) => document.getElementById(id);
   if(el('statUbs')) el('statUbs').textContent = filterUbs
@@ -1906,21 +1951,28 @@ function renderStats(){
   if(el('statPend')) el('statPend').textContent = atrasada;
 }
 
+// Os gráficos medem o concluído contra a BASE inteira: ação não inserida pesa no total.
 function renderOtChart(){
   const list = filteredActions();
+  const ni = naoInseridaCounts();
   const map = groupBy(list, a => a.otName);
-  const groups = [...map.entries()].map(([label, items]) => ({
-    label, total: items.length, done: items.filter(i=>i.status==='concluida').length
-  }));
+  ni.byOt.forEach((_, name) => { if(!map.has(name)) map.set(name, []); });
+  const groups = [...map.entries()].map(([label, items]) => {
+    const missing = ni.byOt.get(label) || 0;
+    return { label, total: items.length + missing, done: items.filter(i=>i.status==='concluida').length, missing };
+  });
   renderBarChart(document.getElementById('otChart'), groups);
 }
 
 function renderUbsChart(){
   const list = filteredActions();
+  const ni = naoInseridaCounts();
   const map = groupBy(list, a => a.ubs);
-  const groups = [...map.entries()].map(([label, items]) => ({
-    label, total: items.length, done: items.filter(i=>i.status==='concluida').length
-  }));
+  ni.activeUbs.forEach(u => { if(!map.has(u)) map.set(u, []); });
+  const groups = [...map.entries()].map(([label, items]) => {
+    const missing = ni.byUbs.get(label) || 0;
+    return { label, total: items.length + missing, done: items.filter(i=>i.status==='concluida').length, missing };
+  }).filter(g => g.total > 0);
   renderBarChart(document.getElementById('ubsChart'), groups);
 }
 
@@ -1983,19 +2035,16 @@ function computeGapForUbs(ubs){
   });
   const groups = [];
   const seenOtNames = new Set();
-  OT_BANK.forEach(entry=>{
-    // only include OTs that are still registered in the manager (user may have deleted one)
-    if(!ots.some(o=>o.name===entry.fullLabel)) return;
-    seenOtNames.add(entry.fullLabel);
-    const covered = new Set();
-    const items = entry.actions.map(actionText=>{
-      const match = byOtAction.get(entry.fullLabel + '\0' + actionText);
-      if(match) covered.add(actionText);
-      return classifyGapItem(match, actionText);
-    });
-    registered.filter(r=>r.otName===entry.fullLabel && !covered.has(r.action) && !entry.actions.includes(r.action))
-      .forEach(r=> items.push(classifyGapItem(r, r.action)));
-    groups.push({otLabel: entry.fullLabel, items});
+  const ordered = [...ots].sort((a, b) => (otNumber(a.name) || 999) - (otNumber(b.name) || 999));
+  ordered.forEach(o=>{
+    seenOtNames.add(o.name);
+    const entry = findOtBankEntry(o.name);
+    const baseActions = entry ? entry.actions : [];
+    const baseSet = new Set(baseActions);
+    const items = baseActions.map(actionText => classifyGapItem(byOtAction.get(o.name + '\0' + actionText), actionText));
+    registered.filter(r => r.otName === o.name && !baseSet.has(r.action))
+      .forEach(r => items.push(classifyGapItem(r, r.action)));
+    if(items.length) groups.push({otLabel: o.name, items});
   });
   const customOtNames = [...new Set(registered.map(r=>r.otName))].filter(n=>!seenOtNames.has(n));
   customOtNames.forEach(otName=>{
@@ -2207,14 +2256,7 @@ async function deleteActionWithUndo(key){
   try{ await flushBackupNow(); }catch(_e){}
   scheduleRenderAll();
   showUndoToast('Cadastro excluído', async () => {
-    const payload = {
-      ubs: rec.ubs,
-      otKey: rec.otKey,
-      otName: rec.otName,
-      action: rec.action,
-      status: rec.status,
-      date: rec.date
-    };
+    const payload = actionPayload(rec);
     if(!actions.some(a => a.key === rec.key)){
       actions.push({ key: rec.key, ...payload });
     }
@@ -2353,9 +2395,16 @@ function applySnapshotToMemory(snap){
         otName: a.otName,
         action: a.action,
         status: a.status,
-        date: a.date
+        date: a.date,
+        source: a.source,
+        progresso: a.progresso,
+        prazo: a.prazo
       });
     }
+  }
+  // base de ações importada (se o backup tiver); senão fica a base padrão
+  if(Array.isArray(snap.bank) && snap.bank.length){
+    OT_BANK = snap.bank.filter(e => e && e.fullLabel && Array.isArray(e.actions));
   }
 }
 
@@ -2382,6 +2431,10 @@ async function loadFromLocalStorageOnly(){
       }
     }
   }
+  try{
+    const b = JSON.parse(localStorage.getItem('meta:bank') || 'null');
+    if(Array.isArray(b) && b.length) OT_BANK = b.filter(e => e && e.fullLabel && Array.isArray(e.actions));
+  }catch(e){}
 }
 
 async function fetchSeedRecovered(){
@@ -2420,6 +2473,7 @@ function mergeSnapshotsPreferRicher(primary, secondary){
     version: 1,
     updatedAt: new Date().toISOString(),
     ots: Array.from(otMap.values()),
+    bank: (primary && primary.bank) || (secondary && secondary.bank) || undefined,
     actions: Array.from(actMap.values())
   };
 }
@@ -2728,6 +2782,318 @@ window.addEventListener('beforeunload', () => {
     }
   }catch(e){}
 });
+
+// ======================================================================
+// Importação de tabelas
+//   Lado esquerdo (Cadastro) → planner = a REALIDADE medida
+//   Lado direito (Eixos)     → base    = as ações-modelo de cada OT
+// Regras e leitura de arquivo ficam em importador.js (testado em Node).
+// ======================================================================
+function escHtml(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+const importModalEl = document.getElementById('importModal');
+const importTitleEl = document.getElementById('importTitle');
+const importBodyEl = document.getElementById('importBody');
+const importOkBtn = document.getElementById('importOkBtn');
+const importCancelBtn = document.getElementById('importCancelBtn');
+
+function closeImportModal(){
+  importModalEl.hidden = true;
+  importOkBtn.onclick = null;
+  importCancelBtn.onclick = null;
+}
+
+function openImportModal({ title, html, okText, onOk, onMount }){
+  importTitleEl.textContent = title;
+  importBodyEl.innerHTML = html;
+  importOkBtn.style.display = onOk ? '' : 'none';
+  importOkBtn.disabled = false;
+  importOkBtn.textContent = okText || 'Importar';
+  importCancelBtn.textContent = onOk ? 'Cancelar' : 'Fechar';
+  importCancelBtn.onclick = closeImportModal;
+  importOkBtn.onclick = async () => {
+    importOkBtn.disabled = true;
+    importOkBtn.textContent = 'Importando…';
+    try{
+      await onOk();
+    }catch(e){
+      console.error('importação', e);
+      importBodyEl.insertAdjacentHTML('afterbegin', '<p class="import-err">Falhou: ' + escHtml(e && e.message || e) + '</p>');
+      importOkBtn.disabled = false;
+      importOkBtn.textContent = okText || 'Importar';
+      return;
+    }
+    closeImportModal();
+  };
+  importModalEl.hidden = false;
+  if(onMount) onMount(importBodyEl);
+}
+
+function showImportMessage(title, text){
+  openImportModal({ title, html: '<p>' + escHtml(text) + '</p>' });
+}
+
+function pickTableFile(){
+  return new Promise(resolve => {
+    const input = document.getElementById('importFile');
+    input.value = '';
+    input.onchange = () => resolve((input.files && input.files[0]) || null);
+    input.click();
+  });
+}
+
+async function readTableRows(file){
+  const buf = await file.arrayBuffer();
+  if(/\.xlsx$/i.test(file.name)) return Importador.readXlsx(buf);
+  return Importador.parseCsv(Importador.decodeBytes(buf));
+}
+
+function allUbsNames(){
+  return [...new Set([...knownUbs, ...actions.map(a => a.ubs)])].sort();
+}
+
+const IMPORT_HELP_RULES = `
+  <p class="import-note"><b>Como o status é definido:</b>
+  <b>Concluído</b> no planner → Concluída · <b>Em andamento</b> ou <b>Não iniciado</b> com prazo vencido → Atrasada ·
+  <b>Em andamento</b> ou <b>Não iniciado</b> dentro do prazo → Não concluída ·
+  ação da base que não está no planner → Não inserida.</p>`;
+
+// ---------- LADO ESQUERDO: planner (realidade) ----------
+async function startPlannerImport(){
+  const file = await pickTableFile();
+  if(!file) return;
+  let table;
+  try{
+    table = Importador.toTable(await readTableRows(file));
+  }catch(e){
+    showImportMessage('Não consegui ler o arquivo', e.message || String(e));
+    return;
+  }
+  const c = table.cols;
+  if(!c || c.acao < 0 || c.progresso < 0){
+    showImportMessage('Tabela não reconhecida',
+      'Preciso das colunas "acao" e "progresso" (e, de preferência, "grupo", "prazo_conclusao" e "nomeCNES"). ' +
+      'Colunas encontradas: ' + (table.headers || []).filter(Boolean).join(', '));
+    return;
+  }
+  showPlannerPreview(file, table, '');
+}
+
+function showPlannerPreview(file, table, defaultUbs){
+  const plan = Importador.planPlanner(table, {
+    bank: OT_BANK,
+    ots: ots.map(o => o.name),
+    knownUbs: allUbsNames(),
+    today: Importador.todayIso(),
+    defaultUbs
+  });
+
+  if(plan.needsUbs){
+    openImportModal({
+      title: 'Importar planner',
+      html: `<p>O arquivo <b>${escHtml(file.name)}</b> não tem a coluna da UBS. De qual UBS é este planner?</p>
+        <div class="modal-input-wrap"><select id="importUbsSel" class="import-select">
+          <option value="">Escolha a UBS…</option>
+          ${allUbsNames().map(u => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('')}
+        </select></div>`,
+      onMount: body => {
+        body.querySelector('#importUbsSel').onchange = (e) => {
+          if(e.target.value) showPlannerPreview(file, table, e.target.value);
+        };
+      }
+    });
+    return;
+  }
+  if(!plan.items.length){
+    showImportMessage('Nada para importar', 'Não encontrei nenhuma linha válida (ação + UBS) neste arquivo.');
+    return;
+  }
+
+  const rowsHtml = plan.perUbs.map(u => {
+    const replaced = actions.filter(a => a.ubs === u.ubs).length;
+    return `<tr>
+      <td>${escHtml(u.ubs)}${replaced ? `<br><small>substitui ${replaced} registro(s) atual(is)</small>` : '<br><small>sem registros atuais no painel</small>'}</td>
+      <td>${u.total}</td><td>${u.concluida}</td><td>${u.nao_concluida}</td><td>${u.atrasada}</td><td>${u.naoInserida}</td></tr>`;
+  }).join('');
+
+  let notes = '';
+  if(plan.newOts.length) notes += `<p class="import-note">Eixos novos que serão criados: ${plan.newOts.map(escHtml).join(', ')}.</p>`;
+  if(plan.duplicates) notes += `<p class="import-note">${plan.duplicates} linha(s) repetida(s) do planner foram ignoradas (vale a editada por último).</p>`;
+  if(plan.unmatched.length){
+    notes += `<p class="import-note"><b>${plan.unmatched.length} ação(ões) do planner não estão na base</b> de ações. Entram assim mesmo, como extras do eixo:</p>
+      <ul class="import-list">${plan.unmatched.slice(0, 10).map(x => `<li>${escHtml(x.ot.split('—')[0].trim())}: ${escHtml(x.acao.length > 110 ? x.acao.slice(0, 110) + '…' : x.acao)}</li>`).join('')}
+      ${plan.unmatched.length > 10 ? `<li>… e mais ${plan.unmatched.length - 10}</li>` : ''}</ul>`;
+  }
+  if(plan.skipped) notes += `<p class="import-note">${plan.skipped} linha(s) sem ação ou sem UBS foram puladas.</p>`;
+
+  openImportModal({
+    title: 'Importar planner (realidade)',
+    html: `<p>Arquivo: <b>${escHtml(file.name)}</b></p>
+      <table class="import-table"><thead><tr><th>UBS</th><th>Linhas</th><th>Concl.</th><th>Não concl.</th><th>Atrasadas</th><th>Não inseridas</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      ${notes}${IMPORT_HELP_RULES}
+      <p class="import-note">Os registros atuais dessas UBS serão substituídos pelo planner. Dá para desfazer logo depois.</p>`,
+    okText: `Importar ${plan.items.length} ações`,
+    onOk: () => applyPlannerPlan(plan)
+  });
+}
+
+async function applyPlannerPlan(plan){
+  const ubsSet = new Set(plan.perUbs.map(u => u.ubs));
+  const prev = actions.filter(a => ubsSet.has(a.ubs)).map(a => ({ ...a }));
+  const added = [];
+  setBackupSchedulePaused(true);
+  try{
+    for(const a of prev) await safeDelete(a.key, false);
+    actions = actions.filter(a => !ubsSet.has(a.ubs));
+    const otCache = new Map();
+    const now = new Date().toISOString();
+    for(const it of plan.items){
+      let m = otCache.get(it.otName);
+      if(!m){ m = await ensureOtMatch(it.otName); otCache.set(it.otName, m); }
+      const key = ACTION_PREFIX + Date.now() + '_' + Math.random().toString(36).slice(2,7);
+      const rec = {
+        ubs: it.ubs, otKey: m.key, otName: m.name, action: it.action, status: it.status,
+        date: it.date || now, source: 'planner', progresso: it.progresso || '', prazo: it.prazo || null
+      };
+      await safeSet(key, JSON.stringify(actionPayload(rec)), false);
+      const full = { key, ...rec };
+      actions.push(full);
+      added.push(full);
+    }
+  } finally {
+    setBackupSchedulePaused(false);
+  }
+  await flushBackupNow();
+  renderOtList();
+  showPage('dashboard');
+  if(plan.perUbs.length === 1){
+    const sel = document.getElementById('ubsSelect');
+    if(sel){ sel.value = plan.perUbs[0].ubs; onDashboardFilterChange(); }
+  }
+  showUndoToast(`Planner importado: ${plan.items.length} ações`, async () => {
+    const addedKeys = new Set(added.map(a => a.key));
+    for(const a of added) await safeDelete(a.key, false);
+    actions = actions.filter(a => !addedKeys.has(a.key));
+    for(const a of prev){
+      await safeSet(a.key, JSON.stringify(actionPayload(a)), false);
+      actions.push(a);
+    }
+    await flushBackupNow();
+    renderOtList();
+    renderAll(true);
+  });
+}
+
+// ---------- LADO DIREITO: base de ações (modelo) ----------
+async function startBaseImport(){
+  const file = await pickTableFile();
+  if(!file) return;
+  let table;
+  try{
+    table = Importador.toTable(await readTableRows(file));
+  }catch(e){
+    showImportMessage('Não consegui ler o arquivo', e.message || String(e));
+    return;
+  }
+  const plan = Importador.planBase(table, { bank: OT_BANK });
+  if(plan.error || !plan.entries.length){
+    showImportMessage('Tabela não reconhecida', plan.error || 'Nenhuma ação encontrada.');
+    return;
+  }
+  const rowsHtml = plan.diff.map(d => `<tr>
+    <td>${escHtml(d.fullLabel)}${d.isNew ? ' <small>(eixo novo)</small>' : ''}</td>
+    <td>${d.before}</td><td>${d.after}</td><td>+${d.added}</td><td>−${d.removed}</td></tr>`).join('');
+  const total = plan.entries.reduce((n, e) => n + e.actions.length, 0);
+  openImportModal({
+    title: 'Importar base de ações (modelo)',
+    html: `<p>Arquivo: <b>${escHtml(file.name)}</b> — ${plan.entries.length} eixo(s), ${total} ações.</p>
+      <table class="import-table"><thead><tr><th>Eixo</th><th>Antes</th><th>Depois</th><th>Novas</th><th>Saem</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <p class="import-note">Só os eixos que estão na tabela são atualizados; os demais ficam como estão.
+      Registros já cadastrados cujo texto seja quase igual a uma ação nova são religados a ela automaticamente.</p>
+      ${IMPORT_HELP_RULES}`,
+    okText: 'Atualizar a base',
+    onOk: () => applyBasePlan(plan)
+  });
+}
+
+async function applyBasePlan(plan){
+  let realigned = 0;
+  // cópia para o Desfazer: base antiga + texto antigo dos registros religados
+  const prevBank = JSON.parse(JSON.stringify(OT_BANK));
+  const prevOtCount = ots.length;
+  const prevText = new Map(actions.map(a => [a.key, a.action]));
+  setBackupSchedulePaused(true);
+  try{
+    for(const e of plan.entries){
+      const num = otNumber(e.label);
+      let cur = Importador.bankEntryByNumber(OT_BANK, num) || OT_BANK.find(x => x.fullLabel === e.fullLabel);
+      if(cur){
+        cur.actions = e.actions.slice();
+        if(e.name && !cur.name) cur.name = e.name;
+      } else {
+        cur = { label: e.label, name: e.name, actions: e.actions.slice(), fullLabel: e.fullLabel };
+        OT_BANK.push(cur);
+      }
+      const otRec = (num && ots.find(o => otNumber(o.name) === num)) || await ensureOtMatch(cur.fullLabel);
+      // religa registros cujo texto mudou pouco em relação à nova ação-modelo
+      const baseNorm = cur.actions.map(a => ({ text: a, norm: Importador.normText(a) }));
+      const used = new Set(actions.filter(a => a.otName === otRec.name && cur.actions.includes(a.action)).map(a => a.ubs + '\0' + a.action));
+      for(const a of actions.filter(x => x.otName === otRec.name && !cur.actions.includes(x.action))){
+        const n = Importador.normText(a.action);
+        let best = null, bestSc = 0;
+        for(const b of baseNorm){
+          if(used.has(a.ubs + '\0' + b.text)) continue;
+          const sc = Importador.actionScore(n, b.norm);
+          if(sc > bestSc){ bestSc = sc; best = b; }
+        }
+        if(best && bestSc >= Importador.MATCH_MIN){
+          a.action = best.text;
+          used.add(a.ubs + '\0' + best.text);
+          await safeSet(a.key, JSON.stringify(actionPayload(a)), false);
+          realigned++;
+        }
+      }
+    }
+  } finally {
+    setBackupSchedulePaused(false);
+  }
+  await flushBackupNow();
+  renderOtList();
+  renderAll(true);
+  showUndoToast(`Base atualizada (${plan.entries.length} eixo(s))` + (realigned ? ` · ${realigned} registro(s) religado(s)` : ''), async () => {
+    OT_BANK = prevBank;
+    for(const a of actions){
+      if(prevText.has(a.key) && prevText.get(a.key) !== a.action){
+        a.action = prevText.get(a.key);
+        await safeSet(a.key, JSON.stringify(actionPayload(a)), false);
+      }
+    }
+    // eixos que a importação criou do zero (sem registros) saem de novo
+    const extra = ots.slice(prevOtCount).filter(o => !actions.some(a => a.otName === o.name));
+    for(const o of extra){ await safeDelete(o.key, false); ots = ots.filter(x => x.key !== o.key); }
+    await flushBackupNow();
+    renderOtList();
+    renderAll(true);
+  });
+}
+
+// Status do planner acompanha o calendário: "em andamento" vira "atrasada" sozinho quando o prazo passa.
+function refreshPlannerStatuses(){
+  const today = Importador.todayIso();
+  let changed = false;
+  for(const a of actions){
+    if(a.source !== 'planner') continue;
+    const st = Importador.statusFromPlanner(a.progresso, a.prazo, today);
+    if(st !== a.status){ a.status = st; changed = true; }
+  }
+  if(changed) scheduleBackup();
+  return changed;
+}
+
+document.getElementById('btnImportPlanner').onclick = startPlannerImport;
+document.getElementById('btnImportBase').onclick = startBaseImport;
 
 loadAll();
 (function showPersistBanner(){
