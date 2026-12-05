@@ -1,0 +1,9 @@
+# Só a pasta src vai para o site. Dados de cliente e ferramentas de build ficam de fora.
+entrega
+docs
+build
+scripts
+.cursor
+node_modules
+dist
+src/seed-recovered.json
