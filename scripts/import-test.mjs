@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const I = require(path.join(here, '..', 'src', 'importador.js'));
 
-const html = fs.readFileSync(path.join(here, '..', 'src', 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(here, '..', 'src', 'app.js'), 'utf8');
 const bank = JSON.parse(html.match(/(?:const|let) OT_BANK = (\[.*?\]);\s*\n/s)[1]);
 
 let failed = 0;
@@ -50,6 +50,15 @@ const rows = I.parseCsv('a;b;c\r\n"x\ny";2;"z ""q"""\r\n\r\n3;4;5\r\n');
 assert('3 linhas', rows.length === 3, rows.length);
 assert('quebra dentro do campo', rows[1][0] === 'x\ny');
 assert('aspas duplas', rows[1][2] === 'z "q"');
+
+console.log('— texto importado é dado, não HTML —');
+const sujo = '<img src=x onerror=alert(1)>\u0000oi\n  tudo';
+assert('tira < > e caracteres de controle', I.cleanText(sujo) === 'img src=x onerror=alert(1) oi tudo', I.cleanText(sujo));
+assert('limita o tamanho', I.cleanText('a'.repeat(5000)).length === 600);
+const evil = I.toTable(I.parseCsv('nomeCNES;grupo;acao;progresso;prazo_conclusao\r\n"<b>UBS</b>";"OT 1 <script>";"<img src=x onerror=1>Capacitar";"Concluído";10/09/2026\r\n'));
+const eplan = I.planPlanner(evil, { bank, ots: bank.map((e) => e.fullLabel), knownUbs: [], today: hoje });
+const eJson = JSON.stringify(eplan);
+assert('nenhum < ou > chega ao plano', !eJson.includes('<') && !eJson.includes('>'), eJson.slice(0, 200));
 
 console.log('— UBS —');
 const conhecidas = ['UBS ALTA LEITE', 'UBS LÁZARO BANDEIRA', 'Unidade Básica de Saúde Cohab'];

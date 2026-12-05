@@ -455,9 +455,19 @@ function createWindow() {
     mainWindow.show();
   });
 
+  // Só abre no navegador do sistema links http(s); qualquer outro esquema
+  // (file:, smb:, ms-*:, javascript:…) é descartado.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.href);
+    } catch (_) { /* URL inválida: ignora */ }
     return { action: 'deny' };
+  });
+
+  // A janela nunca navega para fora do app (conteúdo importado não pode redirecionar).
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file:')) event.preventDefault();
   });
 
   mainWindow.on('closed', () => {

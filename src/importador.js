@@ -29,6 +29,18 @@
       .trim();
   }
 
+  /**
+   * Texto vindo de planilha é dado, nunca HTML: tira caracteres de controle e < >,
+   * junta quebras de linha e limita o tamanho. (A tela ainda escapa tudo na saída.)
+   */
+  function cleanText(v, max) {
+    return String(v == null ? '' : v)
+      .replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, max || 600);
+  }
+
   /** Lê bytes de um arquivo de texto: UTF-8 se for válido, senão Windows-1252 (Excel BR). */
   function decodeBytes(buf) {
     const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -391,7 +403,7 @@
     if (!c || c.acao < 0) return out;
     if (c.ubs < 0 && !ctx.defaultUbs) out.needsUbs = true;
 
-    const cell = (r, i) => (i >= 0 && r[i] != null ? String(r[i]).trim() : '');
+    const cell = (r, i) => (i >= 0 && r[i] != null ? cleanText(r[i]) : '');
     const rows = [];
     for (const r of table.rows) {
       const acao = cell(r, c.acao).replace(/\s+/g, ' ');
@@ -508,7 +520,7 @@
       out.error = 'Não achei as colunas de eixo (OT) e de ação. O cabeçalho precisa ter algo como "grupo" (ou "OT"/"eixo") e "acao".';
       return out;
     }
-    const cell = (r, i) => (i >= 0 && r[i] != null ? String(r[i]).trim() : '');
+    const cell = (r, i) => (i >= 0 && r[i] != null ? cleanText(r[i]) : '');
     const groups = new Map();
     for (const r of table.rows) {
       const acao = cell(r, c.acao).replace(/\s+/g, ' ');
@@ -552,7 +564,7 @@
   }
 
   return {
-    normText, decodeBytes, parseCsv, readXlsx, toTable,
+    normText, cleanText, decodeBytes, parseCsv, readXlsx, toTable,
     parseOtRef, otNumber, intToRoman, romanToInt,
     todayIso, parseDateIso, parseDateTimeIso, statusFromPlanner,
     actionScore, MATCH_MIN, canonUbs, ubsKey, bankEntryByNumber, resolveOtTarget,
