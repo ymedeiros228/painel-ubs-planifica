@@ -2198,6 +2198,13 @@ function renderTable(){
     tr.children[0].textContent = a.ubs || '';
     tr.children[1].querySelector('.ot-tag').textContent = a.otName || '';
     tr.children[2].textContent = a.action || '';
+    if(a.source === 'planner' && (a.prazo || a.progresso)){
+      const sm = document.createElement('small');
+      sm.style.cssText = 'display:block;color:var(--stone);margin-top:3px;';
+      const prazoBr = a.prazo ? a.prazo.split('-').reverse().join('/') : '';
+      sm.textContent = 'Planner: ' + [a.progresso, prazoBr && ('prazo ' + prazoBr)].filter(Boolean).join(' · ');
+      tr.children[2].appendChild(sm);
+    }
     frag.appendChild(tr);
   });
   tbody.innerHTML = '';
@@ -3006,9 +3013,14 @@ async function startBaseImport(){
     <td>${escHtml(d.fullLabel)}${d.isNew ? ' <small>(eixo novo)</small>' : ''}</td>
     <td>${d.before}</td><td>${d.after}</td><td>+${d.added}</td><td>−${d.removed}</td></tr>`).join('');
   const total = plan.entries.reduce((n, e) => n + e.actions.length, 0);
+  const removed = plan.diff.reduce((n, d) => n + d.removed, 0);
+  const before = plan.diff.reduce((n, d) => n + d.before, 0);
+  const warn = (removed > 0 && before > 0 && removed / before >= 0.3)
+    ? `<p class="import-err">Atenção: ${removed} das ${before} ações-modelo atuais saem da base. Se esta tabela for parcial, cancele (ou use Desfazer depois).</p>`
+    : '';
   openImportModal({
     title: 'Importar base de ações (modelo)',
-    html: `<p>Arquivo: <b>${escHtml(file.name)}</b> — ${plan.entries.length} eixo(s), ${total} ações.</p>
+    html: `${warn}<p>Arquivo: <b>${escHtml(file.name)}</b> — ${plan.entries.length} eixo(s), ${total} ações.</p>
       <table class="import-table"><thead><tr><th>Eixo</th><th>Antes</th><th>Depois</th><th>Novas</th><th>Saem</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       <p class="import-note">Só os eixos que estão na tabela são atualizados; os demais ficam como estão.
       Registros já cadastrados cujo texto seja quase igual a uma ação nova são religados a ela automaticamente.</p>

@@ -57,6 +57,40 @@ assert('mesma UBS com acento diferente', I.canonUbs('UBS LAZARO BANDEIRA', conhe
 assert('UBS por extenso', I.canonUbs('UNIDADE BASICA DE SAUDE COHAB', conhecidas) === 'Unidade Básica de Saúde Cohab');
 assert('UBS nova mantém o nome', I.canonUbs('UBS Nova', conhecidas) === 'UBS Nova');
 
+console.log('— XLSX (zip montado à mão, sem compressão) —');
+function zipStore(files) {
+  const parts = [], central = [];
+  let offset = 0;
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (b) => { let c = 0xFFFFFFFF; for (const x of b) c = crcTable[(c ^ x) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  for (const [name, text] of Object.entries(files)) {
+    const nb = Buffer.from(name), data = Buffer.from(text, 'utf8'), crc = crc32(data);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
+    parts.push(lh, nb, data);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(offset, 42);
+    central.push(ch, nb);
+    offset += 30 + nb.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(Object.keys(files).length, 8); eocd.writeUInt16LE(Object.keys(files).length, 10);
+  eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cd, eocd]);
+}
+const ss = '<sst><si><t>grupo</t></si><si><t>acao</t></si><si><t>progresso</t></si><si><t>prazo_conclusao</t></si><si><t>OT 1 EVENTOS AGUDOS</t></si><si><t>Implantar sala de hidratação oral/venosa</t></si><si><t>Em andamento</t></si></sst>';
+const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>' +
+  '<row r="2"><c r="A2" t="s"><v>4</v></c><c r="B2" t="s"><v>5</v></c><c r="C2" t="s"><v>6</v></c><c r="D2"><v>46275</v></c></row></sheetData></worksheet>';
+const xl = zipStore({ 'xl/sharedStrings.xml': ss, 'xl/worksheets/sheet1.xml': sheet });
+const xrows = await I.readXlsx(xl);
+assert('xlsx: 2 linhas', xrows.length === 2, JSON.stringify(xrows));
+assert('xlsx: texto e acentos', xrows[1][1] === 'Implantar sala de hidratação oral/venosa');
+const xt = I.toTable(xrows);
+const xplan = I.planPlanner(xt, { bank, ots: bank.map((e) => e.fullLabel), knownUbs: [], today: hoje, defaultUbs: 'UBS Teste' });
+assert('xlsx: data serial vira prazo vencido → atrasada', xplan.items[0] && xplan.items[0].status === 'atrasada' && xplan.items[0].prazo === '2026-09-10', JSON.stringify(xplan.items[0]));
+assert('xlsx: casou com a ação-modelo', xplan.items[0] && xplan.items[0].matched === true);
+
 const csvPath = process.argv[2] || 'C:/Users/Yuri/Downloads/planner_ciclo.csv';
 if (fs.existsSync(csvPath)) {
   console.log('— planner real: ' + csvPath + ' —');

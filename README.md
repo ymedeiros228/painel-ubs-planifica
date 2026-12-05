@@ -1,6 +1,6 @@
 # Painel UBS Planifica
 
-**Versão 3.1.2** · App desktop para o registro das ações das UBS — **PlanificaSUS · Passagem Franca (MA)**
+**Versão 3.2.0** · App desktop para o registro das ações das UBS — **PlanificaSUS · Passagem Franca (MA)**
 
 <p align="center">
   <img src="docs/dashboard.png" alt="Dashboard do Painel UBS Planifica" width="900" />
@@ -57,6 +57,28 @@ Os dados ficam salvos **neste computador** (arquivo JSON + cópia em Documentos 
 
 ---
 
+
+## Importar tabelas (3.2.0)
+
+Sai o lançamento manual: duas tabelas alimentam o painel.
+
+| Lado | Botão | Tabela | Papel |
+|------|-------|--------|-------|
+| Direito (Eixos) | **Importar tabela** | Ações-modelo de cada OT (colunas `grupo` e `acao`) | A **base**: o que deveria existir |
+| Esquerdo (Cadastro) | **Importar tabela** | Exportação do Planner (`planner_ciclo.csv`, CSV ou XLSX) | A **realidade** medida |
+
+Status de cada ação da base, comparada com o planner:
+
+- Concluído no planner → **Concluída**
+- Em andamento / Não iniciado com **prazo vencido** → **Atrasada**
+- Em andamento / Não iniciado dentro do prazo → **Não concluída**
+- Ação da base que não aparece no planner → **Não inserida**
+
+O status acompanha o calendário (uma ação "em andamento" vira "atrasada" sozinha quando o prazo passa) e os gráficos medem o concluído contra a base inteira. As duas importações mostram uma prévia antes de gravar e têm **Desfazer**. Importar o planner substitui os registros da mesma UBS.
+
+Lógica em `src/importador.js` (funções puras). Testes: `npm test`.
+
+---
 
 ## Download (Windows)
 
